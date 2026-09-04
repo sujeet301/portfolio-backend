@@ -40,6 +40,16 @@ const skills = [
 
 const projects = [
   {
+    title: 'Timeliner (MERN Task & Reminder Manager)',
+    description:
+      'A full-stack task and reminder manager with JWT access/refresh auth, Google sign-in, email/SMS reminders with recurring schedules, a LeetCode daily-practice reminder with streak tracking, and a Kanban/calendar/analytics dashboard. Deployed on Render and Vercel.',
+    techStack: ['React', 'Redux Toolkit', 'Node.js', 'Express.js', 'MongoDB', 'JWT', 'Tailwind CSS'],
+    githubUrl: 'https://github.com/sujeet301/timeliner',
+    liveUrl: 'https://timeliner-flame.vercel.app/',
+    featured: true,
+    order: 2,
+  },
+  {
     title: 'MultiShop (MERN E-Commerce)',
     description:
       'A full-featured e-commerce platform with customer, seller, and admin dashboards, JWT-based role authentication, REST APIs for products/cart/orders, and Cloudinary image integration. Deployed on Render and Vercel.',
@@ -57,7 +67,7 @@ const projects = [
     githubUrl: 'https://github.com/sujeet301/hospital-management-frontend', // TODO: your resume PDF's links for this project point to the MultiShop repos by mistake — add the real frontend repo URL here
     liveUrl: 'https://hospital-management-frontend.vercel.app/', // TODO: the "Live: Hospital" text in your resume isn't hyperlinked at all — add the real deployed URL here
     featured: true,
-    order: 2,
+    order: 4,
   },
   {
     title: 'MovieVerse',
@@ -76,7 +86,7 @@ const projects = [
     githubUrl: '',
     liveUrl: '',
     featured: false,
-    order: 4,
+    order: 5,
   },
   {
     title: 'News Application',
@@ -85,7 +95,7 @@ const projects = [
     githubUrl: '',
     liveUrl: '',
     featured: false,
-    order: 5,
+    order: 6,
   },
   {
     title: 'Calculator Web Application',
@@ -94,7 +104,7 @@ const projects = [
     githubUrl: '',
     liveUrl: '',
     featured: false,
-    order: 6,
+    order: 7,
   },
 ];
 
