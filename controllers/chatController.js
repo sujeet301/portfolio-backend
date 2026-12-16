@@ -3,7 +3,7 @@ const Skill = require('../models/Skill');
 const Project = require('../models/Project');
 const Profile = require('../models/Profile');
 
-const ANTHROPIC_API_URL = 'https://api.anthropic.com/v1/messages';
+const GEMINI_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta/models';
 const MAX_HISTORY_MESSAGES = 10;
 const MAX_MESSAGE_LENGTH = 800;
 
@@ -103,10 +103,10 @@ Contact & links:
 // @access  Public (rate-limited — see routes/chatRoutes.js)
 const chat = async (req, res) => {
   try {
-    if (!process.env.ANTHROPIC_API_KEY) {
+    if (!process.env.GEMINI_API_KEY) {
       return res.status(503).json({
         success: false,
-        message: 'The chat assistant is not configured yet. Add ANTHROPIC_API_KEY to the backend .env.',
+        message: 'The chat assistant is not configured yet. Add GEMINI_API_KEY to the backend .env.',
       });
     }
 
@@ -132,8 +132,8 @@ STYLE — friendly, clear and concise. Plain text only: no markdown symbols like
 --- OWNER INFORMATION ---
 ${context}`;
 
-    // Anthropic requires the conversation to start with a user message, so
-    // drop any leading assistant turns (e.g. the widget's greeting).
+    // Gemini expects the conversation to start with a user turn, so drop any
+    // leading assistant messages. Gemini calls the assistant role "model".
     let safeHistory = Array.isArray(history)
       ? history
           .filter((m) => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string' && m.content.trim())
@@ -141,27 +141,39 @@ ${context}`;
       : [];
     while (safeHistory.length && safeHistory[0].role !== 'user') safeHistory.shift();
 
+    const contents = [...safeHistory, { role: 'user', content: message.trim() }].map((m) => ({
+      role: m.role === 'assistant' ? 'model' : 'user',
+      parts: [{ text: m.content }],
+    }));
+
+    const model = process.env.GEMINI_MODEL || 'gemini-flash-latest';
+
     const response = await axios.post(
-      ANTHROPIC_API_URL,
+      `${GEMINI_BASE_URL}/${model}:generateContent`,
       {
-        model: process.env.ANTHROPIC_MODEL || 'claude-haiku-4-5-20251001',
-        max_tokens: 600,
-        system: systemPrompt,
-        messages: [...safeHistory, { role: 'user', content: message.trim() }],
+        system_instruction: { parts: [{ text: systemPrompt }] },
+        contents,
+        // Newer Gemini models spend part of this budget on internal reasoning,
+        // so keep it generous to avoid truncated replies.
+        generationConfig: { maxOutputTokens: 1200, temperature: 0.6 },
       },
       {
         headers: {
           'content-type': 'application/json',
-          'x-api-key': process.env.ANTHROPIC_API_KEY,
-          'anthropic-version': '2023-06-01',
+          'x-goog-api-key': process.env.GEMINI_API_KEY,
         },
         timeout: 25000,
       }
     );
 
-    const reply = response.data?.content?.find((block) => block.type === 'text')?.text;
+    const parts = response.data?.candidates?.[0]?.content?.parts || [];
+    const reply = parts
+      .filter((p) => typeof p.text === 'string' && !p.thought)
+      .map((p) => p.text)
+      .join('')
+      .trim();
 
-    res.status(200).json({ success: true, reply: reply || "Sorry, I couldn't come up with a reply to that." });
+    res.status(200).json({ success: true, reply: reply || "Sorry, I couldn't come up with a reply to that. Please try rephrasing." });
   } catch (error) {
     console.error('Chat error:', error.response?.data || error.message);
     res.status(500).json({
