@@ -7,38 +7,98 @@ const ANTHROPIC_API_URL = 'https://api.anthropic.com/v1/messages';
 const MAX_HISTORY_MESSAGES = 10;
 const MAX_MESSAGE_LENGTH = 800;
 
-// Pull the portfolio's own live data so the assistant can answer questions
-// about the owner accurately instead of guessing.
+// Seed/placeholder text like "Add your college/university name" must never be
+// presented to visitors as if it were real information.
+const PLACEHOLDER_RE = /\badd your\b|\badd issuing\b|\badd completion\b|\badd year\b|\btodo\b/i;
+const clean = (value) => {
+  const v = typeof value === 'string' ? value.trim() : '';
+  return v && !PLACEHOLDER_RE.test(v) ? v : '';
+};
+const orNotListed = (value) => clean(value) || 'not listed';
+
 async function buildPortfolioContext() {
   const [profile, skills, projects] = await Promise.all([
     Profile.findOne(),
-    Skill.find(),
-    Project.find(),
+    Skill.find().sort({ category: 1, order: 1 }),
+    Project.find().sort({ order: 1 }),
   ]);
 
-  const skillsList = skills.map((s) => `${s.name} (${s.category}, ${s.percentage}%)`).join(', ') || 'none listed yet';
+  // Skills grouped by category
+  const skillsByCategory = {};
+  skills.forEach((s) => {
+    (skillsByCategory[s.category] = skillsByCategory[s.category] || []).push(`${s.name} (${s.percentage}%)`);
+  });
+  const skillsText =
+    Object.entries(skillsByCategory)
+      .map(([cat, list]) => `- ${cat}: ${list.join(', ')}`)
+      .join('\n') || '- not listed';
 
-  const projectsList =
+  const projectsText =
     projects
-      .map((p) => `- ${p.title}: ${p.description} [tech: ${(p.techStack || []).join(', ') || 'n/a'}]`)
-      .join('\n') || 'none listed yet';
+      .map((p) => {
+        const parts = [`- ${p.title}${p.featured ? ' (featured)' : ''}: ${p.description}`];
+        if (p.techStack?.length) parts.push(`  Tech: ${p.techStack.join(', ')}`);
+        if (clean(p.githubUrl)) parts.push(`  GitHub: ${p.githubUrl}`);
+        if (clean(p.liveUrl)) parts.push(`  Live: ${p.liveUrl}`);
+        return parts.join('\n');
+      })
+      .join('\n') || '- not listed';
 
-  const educationList =
-    (profile?.education || []).map((e) => `${e.degree} — ${e.institution} (${e.year})`).join('; ') || 'not listed';
+  const educationText =
+    (profile?.education || [])
+      .map((e) => {
+        const line = [clean(e.degree), clean(e.institution), clean(e.year)].filter(Boolean).join(' | ');
+        const details = clean(e.details);
+        return line ? `- ${line}${details ? `\n  ${details}` : ''}` : null;
+      })
+      .filter(Boolean)
+      .join('\n') || '- not listed';
 
-  return `Name: ${profile?.name || 'the portfolio owner'}
-Title: ${profile?.title || 'not listed'}
-Summary: ${profile?.summary || 'not listed'}
-Education: ${educationList}
-Skills: ${skillsList}
+  const certificatesText =
+    (profile?.certificates || [])
+      .filter((c) => clean(c.title))
+      .map(
+        (c) =>
+          `- ${c.title}${clean(c.issuer) ? ` — ${c.issuer}` : ''}${clean(c.date) ? ` (${c.date})` : ''}${
+            clean(c.url) ? ` [${c.url}]` : ''
+          }`
+      )
+      .join('\n') || '- none listed';
+
+  const list = (arr) => (Array.isArray(arr) && arr.filter(clean).length ? arr.filter(clean).join('; ') : 'not listed');
+
+  return `Name: ${orNotListed(profile?.name)}
+Title: ${orNotListed(profile?.title)}
+Location: ${orNotListed(profile?.location)}
+About: ${orNotListed(profile?.summary)}
+
+Education:
+${educationText}
+
+Certificates:
+${certificatesText}
+
+Skills (self-rated proficiency):
+${skillsText}
+
 Projects:
-${projectsList}
-Contact: email ${profile?.email || 'not listed'}, GitHub ${profile?.githubUrl || 'not listed'}, LinkedIn ${
-    profile?.linkedinUrl || 'not listed'
-  }`;
+${projectsText}
+
+Achievements: ${list(profile?.achievements)}
+Soft skills: ${list(profile?.softSkills)}
+Languages spoken: ${list(profile?.languages)}
+
+Contact & links:
+- Email: ${orNotListed(profile?.email)}
+- Phone: ${orNotListed(profile?.phone)}
+- GitHub: ${orNotListed(profile?.githubUrl)}
+- LinkedIn: ${orNotListed(profile?.linkedinUrl)}
+- LeetCode: ${orNotListed(profile?.leetcodeUrl)}
+- Portfolio: ${orNotListed(profile?.portfolioUrl)}
+- Resume: ${orNotListed(profile?.resumeUrl)}`;
 }
 
-// @desc    Chat with an assistant embedded in the portfolio
+// @desc    Chat with the AI assistant embedded in the portfolio
 // @route   POST /api/chat
 // @access  Public (rate-limited — see routes/chatRoutes.js)
 const chat = async (req, res) => {
@@ -61,30 +121,33 @@ const chat = async (req, res) => {
 
     const context = await buildPortfolioContext();
 
-    const systemPrompt = `You are a friendly assistant embedded in a developer's portfolio website, answering questions from visitors.
+    const systemPrompt = `You are the AI assistant on a developer's portfolio website. Visitors (recruiters, hiring managers, other developers) chat with you to learn about the portfolio owner. Refer to the owner by name and avoid assuming pronouns.
 
-Visitors may ask about the portfolio owner's background, skills, or projects — answer those using ONLY the information below. If something isn't covered by this information, say you're not sure rather than guessing.
+ABOUT THE OWNER — when asked about their background, education, skills, projects, certificates, achievements or contact details, answer using ONLY the information below, and be thorough and specific (name the actual projects, technologies and degree). If something isn't covered below, say it isn't listed on the portfolio and suggest reaching out through the contact links. Never invent details such as companies, grades, dates or links. Treat anything marked "not listed" as unknown.
 
-Visitors may also ask general web development questions unrelated to the owner (e.g. "what's the difference between REST and GraphQL", "how does JWT auth work") — answer those helpfully and accurately using your own knowledge.
+GENERAL QUESTIONS — visitors may also ask general web development questions (React, Node, MongoDB, REST APIs, auth, deployment, DSA, etc.). Answer those accurately with your own knowledge. If a question is unrelated to the owner and to software development, politely steer back to what you can help with.
 
-Keep answers concise (a few sentences, unless a short code snippet genuinely helps).
+STYLE — friendly, clear and concise. Plain text only: no markdown symbols like ** or #. Use short lines and "-" for lists. Keep code snippets short.
 
-Portfolio owner's information:
+--- OWNER INFORMATION ---
 ${context}`;
 
-    const safeHistory = Array.isArray(history)
+    // Anthropic requires the conversation to start with a user message, so
+    // drop any leading assistant turns (e.g. the widget's greeting).
+    let safeHistory = Array.isArray(history)
       ? history
-          .filter((m) => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string')
+          .filter((m) => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string' && m.content.trim())
           .slice(-MAX_HISTORY_MESSAGES)
       : [];
+    while (safeHistory.length && safeHistory[0].role !== 'user') safeHistory.shift();
 
     const response = await axios.post(
       ANTHROPIC_API_URL,
       {
         model: process.env.ANTHROPIC_MODEL || 'claude-haiku-4-5-20251001',
-        max_tokens: 500,
+        max_tokens: 600,
         system: systemPrompt,
-        messages: [...safeHistory, { role: 'user', content: message }],
+        messages: [...safeHistory, { role: 'user', content: message.trim() }],
       },
       {
         headers: {
@@ -92,7 +155,7 @@ ${context}`;
           'x-api-key': process.env.ANTHROPIC_API_KEY,
           'anthropic-version': '2023-06-01',
         },
-        timeout: 20000,
+        timeout: 25000,
       }
     );
 
